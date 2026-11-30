@@ -6,9 +6,11 @@ import {
   AlignRight,
   Bold,
   Eraser,
+  Heading,
   Highlighter,
   ImagePlus,
   Italic,
+  LineChart,
   List,
   ListOrdered,
   MousePointer,
@@ -54,6 +56,7 @@ interface EditorToolbarProps {
   onInsertImage: (file: File) => void;
   stickersOpen: boolean;
   onToggleStickers: () => void;
+  onOpenVisualStudio: () => void;
   currentPage: NotebookPage;
   onChangePageStyle: (style: PaperStyle) => void;
   onChangePageColor: (color: string) => void;
@@ -81,12 +84,13 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   onInsertImage,
   stickersOpen,
   onToggleStickers,
+  onOpenVisualStudio,
   currentPage,
   onChangePageStyle,
   onChangePageColor,
   onTogglePageNumber,
 }) => {
-  const [openMenu, setOpenMenu] = useState<'ink' | 'highlight' | 'table' | 'paper' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'heading' | 'ink' | 'highlight' | 'table' | 'paper' | null>(null);
   const [hoverGrid, setHoverGrid] = useState<{ r: number; c: number }>({ r: 3, c: 3 });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -240,8 +244,46 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
         ) : (
           /* Rich Text Formatting Toolbar */
           <>
-            {/* Font Family & Size */}
-            <div className="flex items-center gap-1 pr-2 border-r border-slate-200 dark:border-slate-800">
+            {/* Heading / Text Style, Font Family & Size */}
+            <div className="relative flex items-center gap-1 pr-2 border-r border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onMouseDown={preventBlur}
+                onClick={() => setOpenMenu(openMenu === 'heading' ? null : 'heading')}
+                title="Text style & headings (for Table of Contents)"
+                className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Heading className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                <span className="hidden sm:inline">Heading</span>
+              </button>
+
+              {openMenu === 'heading' && (
+                <div
+                  onMouseDown={preventBlur}
+                  className="absolute left-0 top-10 z-40 w-44 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#221E2E] p-1.5 shadow-lg"
+                >
+                  {[
+                    { tag: '<p>', label: 'Normal text', cls: 'text-xs font-normal' },
+                    { tag: '<h1>', label: 'Heading 1', cls: 'font-display text-base font-bold' },
+                    { tag: '<h2>', label: 'Heading 2', cls: 'font-display text-sm font-semibold' },
+                    { tag: '<h3>', label: 'Heading 3', cls: 'text-xs font-semibold' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.tag}
+                      type="button"
+                      onMouseDown={preventBlur}
+                      onClick={() => {
+                        onFormatCommand('formatBlock', opt.tag);
+                        setOpenMenu(null);
+                      }}
+                      className={`w-full rounded-lg px-2.5 py-1.5 text-left text-slate-800 dark:text-slate-100 hover:bg-violet-50 dark:hover:bg-violet-950/50 ${opt.cls}`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <select
                 aria-label="Font family"
                 defaultValue={EDITOR_FONT_FAMILIES[0].value}
@@ -546,6 +588,16 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
               >
                 <Sticker className="h-4 w-4" />
                 <span className="hidden md:inline">Stickers</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenVisualStudio}
+                title="Open Visual Studio (Graphs, Charts, Diagrams, Math & Engineering)"
+                className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-950/50 transition-colors whitespace-nowrap"
+              >
+                <LineChart className="h-4 w-4" />
+                <span className="hidden md:inline">Visuals</span>
               </button>
             </div>
           </>

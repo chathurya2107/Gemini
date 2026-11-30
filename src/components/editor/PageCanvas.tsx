@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, RotateCw, Trash2 } from 'lucide-react';
+import { Copy, Download, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { getCanonicalPageSize } from '../../constants/notebookPresets';
 import {
   DrawingStroke,
@@ -8,7 +8,9 @@ import {
   NotebookPage,
   PageElement,
 } from '../../types/notebook';
+import { exportVisualAsPng, exportVisualAsSvg } from '../../utils/visualExport';
 import { StickerGraphic } from '../common/StickerGraphic';
+import { VisualElementView } from '../visual/VisualElementView';
 import { DrawingCanvas } from './DrawingCanvas';
 import { PaperBackground } from './PaperBackground';
 
@@ -25,6 +27,7 @@ interface PageCanvasProps {
   onSelectElement: (id: string | null) => void;
   onFocusEditable: (el: HTMLDivElement | null, field: 'main' | 'cue' | 'summary') => void;
   onUpdatePage: (updater: (prev: NotebookPage) => NotebookPage, recordHistory?: boolean) => void;
+  onEditVisual?: (element: PageElement) => void;
   searchQuery?: string;
 }
 
@@ -99,6 +102,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
   onSelectElement,
   onFocusEditable,
   onUpdatePage,
+  onEditVisual,
   searchQuery,
 }) => {
   const { pxWidth, pxHeight } = getCanonicalPageSize(notebook.pageSize, notebook.orientation);
@@ -138,6 +142,10 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                 x: Math.max(0, Math.min(pxWidth - el.width, Math.round(dragState.origX + dx))),
                 y: Math.max(0, Math.min(pxHeight - el.height, Math.round(dragState.origY + dy))),
               };
+            } else if (el.kind === 'visual') {
+              const nextW = Math.max(160, Math.min(pxWidth - el.x, Math.round(dragState.origW + dx)));
+              const nextH = Math.max(120, Math.min(pxHeight - el.y, Math.round(dragState.origH + dy)));
+              return { ...el, width: nextW, height: nextH };
             } else {
               const aspect = dragState.origW / Math.max(1, dragState.origH);
               const nextW = Math.max(36, Math.min(pxWidth - el.x, Math.round(dragState.origW + dx)));
@@ -371,6 +379,12 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                     origH: el.height,
                   });
                 }}
+                onDoubleClick={(e) => {
+                  if (!isDrawingMode && el.kind === 'visual' && el.visualSpec) {
+                    e.stopPropagation();
+                    onEditVisual?.(el);
+                  }
+                }}
                 style={{
                   position: 'absolute',
                   left: el.x,
@@ -396,20 +410,75 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                     draggable={false}
                     className="h-full w-full rounded-md object-contain pointer-events-none"
                   />
+                ) : el.kind === 'visual' && el.visualSpec ? (
+                  <div
+                    className={`h-full w-full select-none ${
+                      isDrawingMode ? 'pointer-events-none' : 'pointer-events-auto'
+                    }`}
+                  >
+                    <VisualElementView
+                      spec={el.visualSpec}
+                      caption={el.caption}
+                      width={el.width}
+                      height={el.height}
+                      interactive={!isDrawingMode}
+                      idSuffix={`canvas-${el.id}`}
+                    />
+                  </div>
                 ) : null}
 
                 {isSelected && (
                   <>
                     {/* Mini Action Bar */}
                     <div
-                      className="absolute -top-9 right-0 flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 shadow-md"
+                      className="absolute -top-9 right-0 flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#221E2E] px-1.5 py-1 shadow-md whitespace-nowrap"
                       onPointerDown={(e) => e.stopPropagation()}
                     >
+                      {el.kind === 'visual' && el.visualSpec && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onEditVisual?.(el)}
+                            title="Edit in Visual Studio"
+                            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-950/60"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const spec = el.visualSpec!;
+                              const name = ('title' in spec && spec.title) || el.caption || spec.tool;
+                              exportVisualAsPng(spec, el.caption, name);
+                            }}
+                            title="Download as PNG"
+                            className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>PNG</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const spec = el.visualSpec!;
+                              const name = ('title' in spec && spec.title) || el.caption || spec.tool;
+                              exportVisualAsSvg(spec, el.caption, name);
+                            }}
+                            title="Download as SVG"
+                            className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>SVG</span>
+                          </button>
+                          <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" />
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleRotateElement(el.id)}
                         title="Rotate 15°"
-                        className="rounded p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                        className="rounded p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
                       >
                         <RotateCw className="h-3.5 w-3.5" />
                       </button>
@@ -417,7 +486,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                         type="button"
                         onClick={() => handleDuplicateElement(el)}
                         title="Duplicate"
-                        className="rounded p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                        className="rounded p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
                       >
                         <Copy className="h-3.5 w-3.5" />
                       </button>
@@ -425,7 +494,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                         type="button"
                         onClick={() => handleDeleteElement(el.id)}
                         title="Remove"
-                        className="rounded p-1 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                        className="rounded p-1 text-rose-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

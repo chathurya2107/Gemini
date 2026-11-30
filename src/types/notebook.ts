@@ -30,9 +30,11 @@ export interface DrawingStroke {
 
 export interface PageElement {
   id: string;
-  kind: 'sticker' | 'image';
+  kind: 'sticker' | 'image' | 'visual';
   stickerId?: string;
   imageDataUrl?: string;
+  visualSpec?: import('./visual').VisualSpec;
+  caption?: string;
   x: number;
   y: number;
   width: number;

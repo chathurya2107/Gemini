@@ -2,6 +2,7 @@ import React from 'react';
 import { getCanonicalPageSize } from '../../constants/notebookPresets';
 import { DrawingStroke, Notebook, NotebookPage } from '../../types/notebook';
 import { StickerGraphic } from '../common/StickerGraphic';
+import { VisualElementView } from '../visual/VisualElementView';
 import { PaperBackground } from './PaperBackground';
 
 interface StaticPageViewProps {
@@ -142,6 +143,15 @@ export const StaticPageView: React.FC<StaticPageViewProps> = ({
                 src={el.imageDataUrl}
                 alt="Inserted note"
                 className="h-full w-full rounded-md object-contain"
+              />
+            ) : el.kind === 'visual' && el.visualSpec ? (
+              <VisualElementView
+                spec={el.visualSpec}
+                caption={el.caption}
+                width={el.width}
+                height={el.height}
+                interactive={false}
+                idSuffix={`${idPrefix}-${el.id}`}
               />
             ) : null}
           </div>

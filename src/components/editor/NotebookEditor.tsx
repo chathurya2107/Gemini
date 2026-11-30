@@ -5,7 +5,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileText,
   Keyboard,
+  LineChart,
   Loader2,
   Moon,
   PanelLeft,
@@ -28,8 +30,11 @@ import {
   PaperStyle,
   SaveStatus,
 } from '../../types/notebook';
+import { VisualSpec } from '../../types/visual';
+import { collectHeadingsFromRoot, TocHeadingEntry } from '../../utils/tocUtils';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { NotebookCoverArt } from '../common/NotebookCoverArt';
+import { VisualStudio } from '../visual/VisualStudio';
 import { AllPagesModal } from './AllPagesModal';
 import { EditorToolbar } from './EditorToolbar';
 import { ExportPrintModal } from './ExportPrintModal';
@@ -85,6 +90,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const [penColor, setPenColor] = useState('#1E293B');
   const [penWidth, setPenWidth] = useState(3);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<'page' | 'visual-studio'>('page');
+  const [editingVisualElement, setEditingVisualElement] = useState<PageElement | null>(null);
 
   const [zoom, setZoom] = useState(0.85);
   const deskRef = useRef<HTMLDivElement | null>(null);
@@ -222,6 +229,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (workspaceTab !== 'page') return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'f') {
         e.preventDefault();
@@ -265,7 +273,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, notebook.pages.length, selectedElementId, handleUpdateCurrentPage]);
+  }, [workspaceTab, handleUndo, handleRedo, notebook.pages.length, selectedElementId, handleUpdateCurrentPage]);
 
   const syncActiveRegionHtml = () => {
     const el = activeEditableRef.current;
@@ -479,6 +487,81 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     setSelectedElementId(newElem.id);
   };
 
+  const handleInsertOrUpdateVisual = (spec: VisualSpec, caption: string) => {
+    const cleanCaption = caption.trim() || undefined;
+    if (editingVisualElement) {
+      handleUpdateCurrentPage(
+        (prev) => ({
+          ...prev,
+          elements: prev.elements.map((el) =>
+            el.id === editingVisualElement.id
+              ? { ...el, visualSpec: spec, caption: cleanCaption }
+              : el
+          ),
+          updatedAt: Date.now(),
+        }),
+        true
+      );
+      setSelectedElementId(editingVisualElement.id);
+      setEditingVisualElement(null);
+      setWorkspaceTab('page');
+      return;
+    }
+
+    const { pxWidth, pxHeight } = getCanonicalPageSize(notebook.pageSize, notebook.orientation);
+    const targetW = Math.min(480, Math.round(pxWidth * 0.72));
+    const targetH = Math.round(targetW * 0.65);
+
+    const newElem: PageElement = {
+      id: `elem-vis-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'visual',
+      visualSpec: spec,
+      caption: cleanCaption,
+      x: Math.round((pxWidth - targetW) / 2),
+      y: Math.round((pxHeight - targetH) / 2),
+      width: targetW,
+      height: targetH,
+      rotation: 0,
+    };
+
+    setToolMode('write');
+    handleUpdateCurrentPage(
+      (prev) => ({
+        ...prev,
+        elements: [...prev.elements, newElem],
+        updatedAt: Date.now(),
+      }),
+      true
+    );
+    setSelectedElementId(newElem.id);
+    setWorkspaceTab('page');
+  };
+
+  const handleSelectTocHeading = useCallback((entry: TocHeadingEntry) => {
+    setActivePageIndex(entry.pageIndex);
+    setSelectedElementId(null);
+    if (window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+
+    setTimeout(() => {
+      const container = document.querySelector<HTMLElement>(
+        `#active-notebook-page-canvas .notebook-prose[data-editor-field="${entry.field}"]`
+      );
+      if (!container) return;
+      const { elements } = collectHeadingsFromRoot(container, entry.pageIndex, entry.field);
+      const target = elements[entry.headingIndexInField];
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.remove('toc-heading-flash');
+        // Force reflow so repeating clicks re-trigger the flash
+        void target.offsetWidth;
+        target.classList.add('toc-heading-flash');
+        setTimeout(() => target.classList.remove('toc-heading-flash'), 1650);
+      }
+    }, 60);
+  }, []);
+
   // Page management handlers
   const handleAddPage = () => {
     const newPage = createBlankPage(currentPage.paperStyle, currentPage.paperColor);
@@ -597,28 +680,65 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
               <span className="hidden sm:inline">Notebooks</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setSidebarOpen((v) => !v)}
-              title="Toggle pages sidebar"
-              className={`rounded-lg p-1.5 transition-colors ${
-                sidebarOpen
-                  ? 'bg-violet-50 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300'
-                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
-              }`}
-            >
-              <PanelLeft className="h-4 w-4" />
-            </button>
+            {workspaceTab === 'page' && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen((v) => !v)}
+                title="Toggle pages sidebar"
+                className={`rounded-lg p-1.5 transition-colors ${
+                  sidebarOpen
+                    ? 'bg-violet-50 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300'
+                    : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                }`}
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+            )}
 
             <div className="min-w-0 flex items-center gap-2">
               <h1 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
                 {notebook.title}
               </h1>
-              <span className="hidden md:inline text-xs text-slate-400">·</span>
-              <span className="hidden md:inline text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              <span className="hidden lg:inline text-xs text-slate-400">·</span>
+              <span className="hidden lg:inline text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                 {notebook.subject}
               </span>
             </div>
+          </div>
+
+          {/* Workspace Tab Switcher: Notebook Page vs Visual Studio */}
+          <div className="flex items-center rounded-lg bg-slate-100 dark:bg-slate-800/80 p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspaceTab('page');
+                setEditingVisualElement(null);
+              }}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                workspaceTab === 'page'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2A2538] dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Notebook Page</span>
+              <span className="sm:hidden">Page</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingVisualElement(null);
+                setWorkspaceTab('visual-studio');
+              }}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                workspaceTab === 'visual-studio'
+                  ? 'bg-white text-violet-700 shadow-xs dark:bg-[#2A2538] dark:text-violet-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <LineChart className="h-3.5 w-3.5" />
+              <span>Visual Studio</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -688,227 +808,251 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
           </div>
         </header>
 
-        {/* Search Inside Notes Bar */}
-        {searchOpen && (
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 bg-violet-50/70 dark:bg-violet-950/30 px-4 py-2">
-            <div className="flex flex-1 items-center gap-2 max-w-md">
-              <Search className="h-4 w-4 text-violet-500 shrink-0" />
-              <input
-                type="text"
-                autoFocus
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search text inside this notebook..."
-                className="w-full bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              {searchQuery.trim() && (
-                <span className="font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
-                  {matchingPageIndices.length}{' '}
-                  {matchingPageIndices.length === 1 ? 'page' : 'pages'} matched
-                </span>
+        {workspaceTab === 'visual-studio' ? (
+          <VisualStudio
+            initialSpec={editingVisualElement?.visualSpec ?? null}
+            initialCaption={editingVisualElement?.caption ?? ''}
+            isEditingExisting={Boolean(editingVisualElement)}
+            onInsertOrUpdate={handleInsertOrUpdateVisual}
+            onCancel={() => {
+              setEditingVisualElement(null);
+              setWorkspaceTab('page');
+            }}
+          />
+        ) : (
+          <>
+            {/* Search Inside Notes Bar */}
+            {searchOpen && (
+              <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 bg-violet-50/70 dark:bg-violet-950/30 px-4 py-2">
+                <div className="flex flex-1 items-center gap-2 max-w-md">
+                  <Search className="h-4 w-4 text-violet-500 shrink-0" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search text inside this notebook..."
+                    className="w-full bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  {searchQuery.trim() && (
+                    <span className="font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
+                      {matchingPageIndices.length}{' '}
+                      {matchingPageIndices.length === 1 ? 'page' : 'pages'} matched
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={matchingPageIndices.length === 0}
+                    onClick={() => handleJumpSearchMatch('prev')}
+                    className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 disabled:opacity-40"
+                  >
+                    Prev
+                  </button>
+                  <button
+                    type="button"
+                    disabled={matchingPageIndices.length === 0}
+                    onClick={() => handleJumpSearchMatch('next')}
+                    className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      setSearchQuery('');
+                    }}
+                    className="rounded p-1 text-slate-500 hover:bg-white dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Formatting & Drawing Toolbar */}
+            <EditorToolbar
+              toolMode={toolMode}
+              onToolModeChange={(m) => {
+                setToolMode(m);
+                if (m !== 'write') setSelectedElementId(null);
+              }}
+              penColor={penColor}
+              onPenColorChange={setPenColor}
+              penWidth={penWidth}
+              onPenWidthChange={setPenWidth}
+              onClearDrawings={() =>
+                handleUpdateCurrentPage((prev) => ({ ...prev, strokes: [], updatedAt: Date.now() }), true)
+              }
+              canUndo={historyPast.length > 0}
+              canRedo={historyFuture.length > 0}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onFormatCommand={handleFormatCommand}
+              onApplyFontSize={handleApplyFontSize}
+              onApplyFontFamily={handleApplyFontFamily}
+              onInsertTable={handleInsertTable}
+              onTableAction={handleTableAction}
+              isInsideTable={isInsideTable}
+              onInsertImage={handleInsertImage}
+              stickersOpen={stickersOpen}
+              onToggleStickers={() => setStickersOpen((v) => !v)}
+              onOpenVisualStudio={() => {
+                setEditingVisualElement(null);
+                setWorkspaceTab('visual-studio');
+              }}
+              currentPage={currentPage}
+              onChangePageStyle={(style) =>
+                handleUpdateCurrentPage((prev) => ({ ...prev, paperStyle: style, updatedAt: Date.now() }), true)
+              }
+              onChangePageColor={(color) =>
+                handleUpdateCurrentPage((prev) => ({ ...prev, paperColor: color, updatedAt: Date.now() }), true)
+              }
+              onTogglePageNumber={() =>
+                handleUpdateCurrentPage(
+                  (prev) => ({ ...prev, showPageNumber: !prev.showPageNumber, updatedAt: Date.now() }),
+                  true
+                )
+              }
+            />
+
+            {/* Workspace Main Body */}
+            <div className="relative flex flex-1 min-h-0 overflow-hidden">
+              {/* Pages Sidebar / Responsive Drawer */}
+              {sidebarOpen && (
+                <>
+                  <div
+                    onClick={() => setSidebarOpen(false)}
+                    className="fixed inset-0 z-20 bg-slate-900/35 backdrop-blur-[1px] md:hidden"
+                    aria-hidden="true"
+                  />
+                  <div className="fixed inset-y-0 left-0 top-14 z-30 md:static md:z-0 h-[calc(100%-3.5rem)] md:h-full">
+                    <PagesSidebar
+                      notebook={notebook}
+                      activePageIndex={safePageIndex}
+                      onSelectPage={(idx) => {
+                        setActivePageIndex(idx);
+                        setSelectedElementId(null);
+                        if (window.innerWidth < 768) {
+                          setSidebarOpen(false);
+                        }
+                      }}
+                      onSelectTocHeading={handleSelectTocHeading}
+                      onAddPage={handleAddPage}
+                      onDuplicatePage={handleDuplicatePage}
+                      onDeletePage={(idx) => setDeletePageIdx(idx)}
+                      onMovePage={handleMovePage}
+                      onReorderPage={handleReorderPage}
+                      onOpenOverview={() => setAllPagesOpen(true)}
+                      onCloseDrawer={() => setSidebarOpen(false)}
+                      searchQuery={searchQuery}
+                    />
+                  </div>
+                </>
               )}
-              <button
-                type="button"
-                disabled={matchingPageIndices.length === 0}
-                onClick={() => handleJumpSearchMatch('prev')}
-                className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 disabled:opacity-40"
-              >
-                Prev
-              </button>
-              <button
-                type="button"
-                disabled={matchingPageIndices.length === 0}
-                onClick={() => handleJumpSearchMatch('next')}
-                className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 disabled:opacity-40"
-              >
-                Next
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchOpen(false);
-                  setSearchQuery('');
-                }}
-                className="rounded p-1 text-slate-500 hover:bg-white dark:hover:bg-slate-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        )}
 
-        {/* Formatting & Drawing Toolbar */}
-        <EditorToolbar
-          toolMode={toolMode}
-          onToolModeChange={(m) => {
-            setToolMode(m);
-            if (m !== 'write') setSelectedElementId(null);
-          }}
-          penColor={penColor}
-          onPenColorChange={setPenColor}
-          penWidth={penWidth}
-          onPenWidthChange={setPenWidth}
-          onClearDrawings={() =>
-            handleUpdateCurrentPage((prev) => ({ ...prev, strokes: [], updatedAt: Date.now() }), true)
-          }
-          canUndo={historyPast.length > 0}
-          canRedo={historyFuture.length > 0}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
-          onFormatCommand={handleFormatCommand}
-          onApplyFontSize={handleApplyFontSize}
-          onApplyFontFamily={handleApplyFontFamily}
-          onInsertTable={handleInsertTable}
-          onTableAction={handleTableAction}
-          isInsideTable={isInsideTable}
-          onInsertImage={handleInsertImage}
-          stickersOpen={stickersOpen}
-          onToggleStickers={() => setStickersOpen((v) => !v)}
-          currentPage={currentPage}
-          onChangePageStyle={(style) =>
-            handleUpdateCurrentPage((prev) => ({ ...prev, paperStyle: style, updatedAt: Date.now() }), true)
-          }
-          onChangePageColor={(color) =>
-            handleUpdateCurrentPage((prev) => ({ ...prev, paperColor: color, updatedAt: Date.now() }), true)
-          }
-          onTogglePageNumber={() =>
-            handleUpdateCurrentPage(
-              (prev) => ({ ...prev, showPageNumber: !prev.showPageNumber, updatedAt: Date.now() }),
-              true
-            )
-          }
-        />
-
-        {/* Workspace Main Body */}
-        <div className="relative flex flex-1 min-h-0 overflow-hidden">
-          {/* Pages Sidebar / Responsive Drawer */}
-          {sidebarOpen && (
-            <>
-              <div
-                onClick={() => setSidebarOpen(false)}
-                className="fixed inset-0 z-20 bg-slate-900/35 backdrop-blur-[1px] md:hidden"
-                aria-hidden="true"
-              />
-              <div className="fixed inset-y-0 left-0 top-14 z-30 md:static md:z-0 h-[calc(100%-3.5rem)] md:h-full">
-                <PagesSidebar
+              {/* Centered Desk Surface */}
+              <main
+                ref={deskRef}
+                className="flex-1 overflow-auto px-4 sm:px-8 py-6 sm:py-8"
+              >
+                <PageCanvas
                   notebook={notebook}
-                  activePageIndex={safePageIndex}
-                  onSelectPage={(idx) => {
-                    setActivePageIndex(idx);
-                    setSelectedElementId(null);
-                    if (window.innerWidth < 768) {
-                      setSidebarOpen(false);
-                    }
+                  page={currentPage}
+                  pageNumber={safePageIndex + 1}
+                  totalPages={notebook.pages.length}
+                  zoom={zoom}
+                  toolMode={toolMode}
+                  penColor={penColor}
+                  penWidth={penWidth}
+                  selectedElementId={selectedElementId}
+                  onSelectElement={setSelectedElementId}
+                  onFocusEditable={(el, field) => {
+                    activeEditableRef.current = el;
+                    activeFieldRef.current = field;
                   }}
-                  onAddPage={handleAddPage}
-                  onDuplicatePage={handleDuplicatePage}
-                  onDeletePage={(idx) => setDeletePageIdx(idx)}
-                  onMovePage={handleMovePage}
-                  onReorderPage={handleReorderPage}
-                  onOpenOverview={() => setAllPagesOpen(true)}
-                  onCloseDrawer={() => setSidebarOpen(false)}
+                  onUpdatePage={handleUpdateCurrentPage}
+                  onEditVisual={(el) => {
+                    setEditingVisualElement(el);
+                    setWorkspaceTab('visual-studio');
+                  }}
                   searchQuery={searchQuery}
                 />
+              </main>
+
+              {/* Stickers Drawer */}
+              <StickersDrawer
+                open={stickersOpen}
+                onSelectSticker={handleSelectSticker}
+                onClose={() => setStickersOpen(false)}
+              />
+            </div>
+
+            {/* Bottom Navigation & Zoom Footer */}
+            <footer className="flex h-11 shrink-0 items-center justify-between border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#191622] px-4 text-xs">
+              <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                <span>{notebook.pageSize}</span>
+                <span>·</span>
+                <span className="capitalize">{notebook.orientation}</span>
+                <span className="hidden sm:inline">·</span>
+                <span className="hidden sm:inline capitalize">{currentPage.paperStyle}</span>
               </div>
-            </>
-          )}
 
-          {/* Centered Desk Surface */}
-          <main
-            ref={deskRef}
-            className="flex-1 overflow-auto px-4 sm:px-8 py-6 sm:py-8"
-          >
-            <PageCanvas
-              notebook={notebook}
-              page={currentPage}
-              pageNumber={safePageIndex + 1}
-              totalPages={notebook.pages.length}
-              zoom={zoom}
-              toolMode={toolMode}
-              penColor={penColor}
-              penWidth={penWidth}
-              selectedElementId={selectedElementId}
-              onSelectElement={setSelectedElementId}
-              onFocusEditable={(el, field) => {
-                activeEditableRef.current = el;
-                activeFieldRef.current = field;
-              }}
-              onUpdatePage={handleUpdateCurrentPage}
-              searchQuery={searchQuery}
-            />
-          </main>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safePageIndex === 0}
+                  onClick={() => setActivePageIndex((i) => Math.max(0, i - 1))}
+                  className="flex items-center gap-1 rounded-md px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span className="hidden sm:inline">Prev</span>
+                </button>
+                <span className="font-mono-tabular font-medium text-slate-700 dark:text-slate-200 px-1">
+                  Page {safePageIndex + 1} of {notebook.pages.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePageIndex >= notebook.pages.length - 1}
+                  onClick={() => setActivePageIndex((i) => Math.min(notebook.pages.length - 1, i + 1))}
+                  className="flex items-center gap-1 rounded-md px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <span className="hidden sm:inline">Next</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
 
-          {/* Stickers Drawer */}
-          <StickersDrawer
-            open={stickersOpen}
-            onSelectSticker={handleSelectSticker}
-            onClose={() => setStickersOpen(false)}
-          />
-        </div>
-
-        {/* Bottom Navigation & Zoom Footer */}
-        <footer className="flex h-11 shrink-0 items-center justify-between border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#191622] px-4 text-xs">
-          <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-            <span>{notebook.pageSize}</span>
-            <span>·</span>
-            <span className="capitalize">{notebook.orientation}</span>
-            <span className="hidden sm:inline">·</span>
-            <span className="hidden sm:inline capitalize">{currentPage.paperStyle}</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={safePageIndex === 0}
-              onClick={() => setActivePageIndex((i) => Math.max(0, i - 1))}
-              className="flex items-center gap-1 rounded-md px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              <span className="hidden sm:inline">Prev</span>
-            </button>
-            <span className="font-mono-tabular font-medium text-slate-700 dark:text-slate-200 px-1">
-              Page {safePageIndex + 1} of {notebook.pages.length}
-            </span>
-            <button
-              type="button"
-              disabled={safePageIndex >= notebook.pages.length - 1}
-              onClick={() => setActivePageIndex((i) => Math.min(notebook.pages.length - 1, i + 1))}
-              className="flex items-center gap-1 rounded-md px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <span className="hidden sm:inline">Next</span>
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
-              title="Zoom out"
-              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              <ZoomOut className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={fitToWidth}
-              title="Fit page width"
-              className="font-mono-tabular rounded-md px-2 py-0.5 text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
-              title="Zoom in"
-              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </footer>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
+                  title="Zoom out"
+                  className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={fitToWidth}
+                  title="Fit page width"
+                  className="font-mono-tabular rounded-md px-2 py-0.5 text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
+                  title="Zoom in"
+                  className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </footer>
+          </>
+        )}
       </div>
 
       {/* Modals */}
