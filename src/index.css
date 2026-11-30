@@ -1,0 +1,131 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: 'Fraunces', Georgia, serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Rich text notebook page styling */
+.notebook-prose {
+  outline: none;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.notebook-prose p {
+  margin-bottom: 0.35em;
+}
+
+.notebook-prose ul {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+  margin: 0.35em 0;
+}
+
+.notebook-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+  margin: 0.35em 0;
+}
+
+.notebook-prose li {
+  margin-bottom: 0.2em;
+}
+
+.notebook-prose table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.75rem 0;
+  background-color: rgba(255, 255, 255, 0.72);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.notebook-prose th,
+.notebook-prose td {
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  padding: 6px 10px;
+  min-width: 60px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.notebook-prose th {
+  background-color: rgba(237, 233, 254, 0.7);
+  font-weight: 600;
+}
+
+.notebook-prose:empty::before {
+  content: attr(data-placeholder);
+  color: rgba(100, 116, 139, 0.55);
+  pointer-events: none;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+/* Print Stylesheet */
+@media print {
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-container {
+    display: block !important;
+  }
+
+  .print-page-break {
+    page-break-after: always;
+    break-after: page;
+    box-shadow: none !important;
+    margin: 0 auto !important;
+  }
+
+  .print-page-break:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}
+
+.print-only-container {
+  display: none;
+}
